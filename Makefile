@@ -50,14 +50,15 @@ clean-docs: ## remove docs artifacts
 	cd docs && make clean
 
 ruff: ## run ruff as a formatter
-	ruff format 
-	ruff check --silent --exit-zero --no-cache --fix hydra_plugins
-	ruff check --exit-zero hydra_plugins
-isort:
-	isort hydra_plugins tests
+	uv run ruff format hydra_plugins tests
+	uv run ruff check --silent --exit-zero --no-cache --fix hydra_plugins tests
+	uv run ruff check --exit-zero hydra_plugins tests
+
+ruff-check: ## run ruff as a linter
+	uv run ruff check hydra_plugins tests
 
 test: ## run tests quickly with the default Python
-	python -m pytest tests
+	uv run pytest tests 
 cov-report:
 	coverage html -d coverage_html
 
@@ -104,8 +105,7 @@ install-dev: clean ## install the package to the active Python's site-packages
 	uv pip install -e ".[dev,examples,doc,all]" --config-settings editable_mode=compat
 
 check:
-	pre-commit run --all-files
+	uv run pre-commit run --all-files
 
 format:
 	make ruff
-	make isort

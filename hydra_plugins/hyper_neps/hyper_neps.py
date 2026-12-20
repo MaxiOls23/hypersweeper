@@ -30,7 +30,6 @@ from ConfigSpace.hyperparameters import (CategoricalHyperparameter,
 from ..hyper_adapter import HyperAdapter
 from hydra_plugins.hypersweeper import Info, Result
 from hydra_plugins.hypersweeper.utils import dynamic_import_and_call
-import hydra
 
 if TYPE_CHECKING:
     from ConfigSpace import ConfigurationSpace
@@ -48,7 +47,7 @@ class HyperNEPS(HyperAdapter):
         self.pending_evaluations = {}
         self.fidelity_variable = fidelity_variable
 
-    def ask(self) -> tuple[Info, bool]:
+    def ask(self) -> tuple[Info, bool, bool]:
         """Sample a new configuration."""
         self.optimizer.load_results(
             previous_results={
@@ -92,11 +91,16 @@ class HyperNEPS(HyperAdapter):
             budget=budget,
             config_id=config_id,
         )
-        return info, False
+        return info, False, False
 
     def tell(self, info: Info, result: Result) -> None:
         """Return the performance."""
         trial = self.pending_evaluations.pop(info.config_id)
+
+        # Single-objective runs now hand a float to the optimizer (upstream format);
+        # NePS got a dict with the objective as key before, so restore that.
+        if not isinstance(result.performance, dict):
+            result.performance = {"loss": result.performance}
 
         performance = result.performance
         if isinstance(performance, float) or (isinstance(performance, dict) and len(performance) == 1):
@@ -105,6 +109,9 @@ class HyperNEPS(HyperAdapter):
         trial.report = trial.create_success_report(result.performance)
 
         self.previous_results[info.config_id] = trial
+
+    def finish_run(self, output_path):
+        """Do nothing for Neps."""
 
 
 def make_neps(configspace, hyper_neps_args):

@@ -4,24 +4,19 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pandas as pd
 from hydra.utils import get_class
-from omegaconf import DictConfig, OmegaConf
+from hydra_plugins.hypersweeper.utils import Info, Result, convert_to_configuration
+from omegaconf import OmegaConf
 from smac import Scenario
+from smac.facade import HyperparameterOptimizationFacade
+from smac.intensifier.hyperband import Hyperband
 from smac.runhistory.dataclasses import TrialInfo, TrialValue
 from ..hyper_adapter import HyperAdapter
 
-from hydra_plugins.hypersweeper.search_space_encoding import \
-    search_space_to_config_space
-from hydra_plugins.hypersweeper.utils import Info, Result, convert_to_configuration
 
-if TYPE_CHECKING:
-    from ConfigSpace import Configuration
-
-
-def read_additional_configs(initial_design_fn: str, search_space: DictConfig) -> list[Configuration]:
+def read_additional_configs(initial_design_fn, configspace):
     """Read configurations from csv-logfile.
 
     Parameters
@@ -37,7 +32,6 @@ def read_additional_configs(initial_design_fn: str, search_space: DictConfig) ->
     list[Configuration]
         The configurations from the log file.
     """
-    configspace = search_space_to_config_space(search_space=search_space)
     initial_design = pd.read_csv(initial_design_fn)
     return initial_design.apply(convert_to_configuration, args=(configspace,), axis=1).to_list()
 
@@ -52,26 +46,47 @@ class HyperSMACAdapter(HyperAdapter):
     def __init__(self, smac):
         """Initialize the adapter."""
         self.smac = smac
-    
-    def ask(self) -> tuple[Info, bool]:
+        self.hyperband = False
+        if isinstance(self.smac._intensifier, Hyperband):
+            self.hyperband = True
+            self.total_configs = 0
+            self.current_bracket = 0
+            self.brackets_finished = False
+
+    def ask(self):
         """Ask for the next configuration."""
         smac_info = self.smac.ask()
+        info = Info(config=smac_info.config, budget=smac_info.budget, load_path=None, seed=smac_info.seed)
+        terminate = False
+        optimizer_termination = False
+        if self.hyperband:
+            self.total_configs += 1
+            if self.current_bracket >= len(self.smac._intensifier._n_configs_in_stage):
+                self.brackets_finished = True
+                optimizer_termination = True
+                print("All brackets finished. Optimization will terminate.")
 
-        info = Info(
-            config=smac_info.config,
-            budget=smac_info.budget,
-            seed=smac_info.seed
-        )
+            if not self.brackets_finished and self.total_configs >= sum(
+                self.smac._intensifier._n_configs_in_stage[self.current_bracket]
+            ):
+                self.current_bracket += 1
+                self.total_configs = 0
+                terminate = True
 
-        return info, False
+        return info, terminate, optimizer_termination
 
     def tell(self, info: Info, result: Result) -> None:
         """Tell the result of the configuration."""
-        assert isinstance(info.config, Configuration)
-
         smac_info = TrialInfo(info.config, seed=info.seed, budget=info.budget)
-        smac_value = TrialValue(time=result.cost, cost=result.performance)
+        cost = result.performance
+        if isinstance(cost, dict):
+            # SMAC expects a float (single objective) or a list (multi-objective)
+            cost = next(iter(cost.values())) if len(cost) == 1 else list(cost.values())
+        smac_value = TrialValue(time=result.cost, cost=cost)
         self.smac.tell(smac_info, smac_value)
+
+    def finish_run(self, output_path):
+        """Do nothing for SMAC."""
 
 
 def make_smac(configspace, smac_args):
@@ -106,10 +121,25 @@ def make_smac(configspace, smac_args):
         smac_kwargs["config_selector"] = smac_args["config_selector"](scenario=scenario)
 
     if "initial_design" in smac_args:
-        smac_kwargs["initial_design"] = smac_args["initial_design"](scenario=scenario)
+        if "warmstart_file" in smac_args["initial_design"]:
+            config_list = read_additional_configs(
+                initial_design_fn=smac_args["initial_design"]["warmstart_file"],
+                configspace=configspace,
+            )
+            initial_design = HyperparameterOptimizationFacade.get_initial_design(
+                scenario=scenario,
+                n_configs=0,
+                additional_configs=config_list,
+            )
+        else:
+            initial_design = smac_args["initial_design"](scenario=scenario)
+        smac_kwargs["initial_design"] = initial_design
 
     if "intensifier" in smac_args:
         smac_kwargs["intensifier"] = smac_args["intensifier"](scenario)
+
+    if "random_design" in smac_args:
+        smac_kwargs["random_design"] = smac_args["random_design"]()
 
     smac = smac_args["smac_facade"](scenario, dummy_func, **smac_kwargs)
     return HyperSMACAdapter(smac)

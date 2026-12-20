@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
-import wandb
 from hydra.utils import to_absolute_path
 from omegaconf import DictConfig, OmegaConf
 
@@ -55,6 +54,7 @@ class HypersweeperSweeper:
         wandb_project: str | None = None,
         wandb_entity: str | None = None,
         wandb_tags: list[str] | None = None,
+        wandb_mode: str = "online",
         deterministic: bool = True,
         checkpoint_tf: bool = False,
         load_tf: bool = False,
@@ -150,6 +150,11 @@ class HypersweeperSweeper:
                     self.global_overrides = self.global_overrides[:i] + self.global_overrides[i + 1 :]
                     break
 
+        # Backwards compatibility: a single bool applies to the (single) objective
+        if isinstance(maximize, bool):
+            maximize = [maximize] * len(objectives)
+        objectives = list(objectives)
+        maximize = list(maximize)
         assert len(objectives) == len(maximize), "The number of objectives and maximize flags must match."
         self.objectives = objectives
         self.maximize = maximize
@@ -161,6 +166,11 @@ class HypersweeperSweeper:
             self.max_parallel = min(job_array_size_limit, max(1, int(max_parallelization * n_trials)))
         else:
             self.max_parallel = job_array_size_limit
+
+        # Make sure we don't exceed max parallelization when using seeds
+        if self.seeds:
+            n_seeds = len(self.seeds)
+            self.max_parallel = max(1, self.max_parallel // n_seeds)
 
         self.budget = budget
         self.min_budget = min_budget
@@ -189,17 +199,20 @@ class HypersweeperSweeper:
         self._last_budget: dict[int, int] = {}
 
         if warmstart_file:
-            self.warmstart_data = read_warmstart_data(warmstart_filename=warmstart_file, search_space=self.configspace)
+            self.warmstart_data = read_warmstart_data(
+                warmstart_filename=warmstart_file,
+                search_space=self.configspace,
+                maximize=self.maximize[0],
+            )
 
         self.wandb_project = wandb_project
-        if self.wandb_project:
+        if self.wandb_project is not None:
+            import wandb  # noqa: PLC0415
+
             wandb_config = OmegaConf.to_container(global_config, resolve=False, throw_on_missing=False)
             assert wandb_entity, "Please provide an entity to log to W&B."
             wandb.init(
-                project=self.wandb_project,
-                entity=wandb_entity,
-                tags=wandb_tags,
-                config=wandb_config,
+                project=self.wandb_project, entity=wandb_entity, tags=wandb_tags, config=wandb_config, mode=wandb_mode
             )
 
     def run_configs(self, infos):
@@ -238,7 +251,7 @@ class HypersweeperSweeper:
             if self.budget_arg_name is not None:
                 run_config[self.budget_arg_name] = infos[i].budget
 
-            if self.slurm:
+            if self.slurm and self.max_budget is not None:
                 optimized_timeout = (
                     self.slurm_timeout * (infos[i].budget / self.max_budget) + 0.1 * self.slurm_timeout
                 )
@@ -312,11 +325,13 @@ class HypersweeperSweeper:
             # When we have seeds, we want to have a list of performances for each config
             n_seeds = len(self.seeds)
             for config_idx in range(len(overrides) // n_seeds):
-                objective_performances.append([res[config_idx * n_seeds + seed_idx].return_value for seed_idx in range(n_seeds)])
+                objective_performances.append(
+                    [self._to_objective_dict(res[config_idx * n_seeds + seed_idx].return_value) for seed_idx in range(n_seeds)]
+                )
                 self.trials_run += 1
         else:
             for j in range(len(overrides)):
-                objective_performances.append(res[j].return_value)
+                objective_performances.append(self._to_objective_dict(res[j].return_value))
                 self.trials_run += 1
         return objective_performances, costs
 
@@ -416,7 +431,6 @@ class HypersweeperSweeper:
                 self.history["budget"].append(budgets[i])
             else:
                 self.history["budget"].append(self.max_budget)
-
         self._write_csv(self.history, "runhistory")
 
     def write_incumbents(self) -> None:
@@ -449,7 +463,17 @@ class HypersweeperSweeper:
             best_config = self.incumbents[objective_id]["config"][-1]
             for n in best_config:
                 stats[f"incumbent_{n}"] = best_config.get(n)
-            wandb.log(stats)
+            wandb.log(stats)  # noqa: F821
+
+    def _to_objective_dict(self, value) -> dict:
+        """Wrap a plain float return value into a dict keyed by the (single) objective."""
+        if isinstance(value, dict):
+            return value
+        assert len(self.objectives) == 1, (
+            "The target function returned a single value, but multiple objectives are configured. "
+            "Return a dict with one entry per objective instead."
+        )
+        return {self.objectives[0]: value}
 
     def _get_config_id(self, config: dict) -> tuple[int, bool]:
         """Get the id of a configuration.
@@ -548,10 +572,11 @@ class HypersweeperSweeper:
         self.start = time.time()
         trial_termination = False
         budget_termination = False
+        optimizer_termination = False
         done = False
         if len(self.warmstart_data) > 0:
             for info, value in self.warmstart_data:
-                self.optimizer.tell(info=info, value=value)
+                self.optimizer.tell(info, value)
         while not done:
             opt_time_start = time.time()
             configs = []
@@ -559,8 +584,19 @@ class HypersweeperSweeper:
             infos = []
             t = 0
             terminate = False
-            while t < self.max_parallel and not terminate and not trial_termination and not budget_termination:
-                info, terminate = self.optimizer.ask()
+            while (
+                t < self.max_parallel
+                and not terminate
+                and not trial_termination
+                and not budget_termination
+                and not optimizer_termination
+            ):
+                try:
+                    info, terminate, optimizer_termination = self.optimizer.ask()
+                except Exception as e:  # noqa: BLE001
+                    log.warning(f"Optimizer failed on ask - terminating optimization. Error was: {e}")
+                    optimizer_termination = True
+                    break
 
                 configs.append(info.config)
                 t += 1
@@ -574,9 +610,9 @@ class HypersweeperSweeper:
                 if self.n_trials is not None:
                     trial_termination = self.trials_run + len(configs) + 1 >= self.n_trials
             self.opt_time += time.time() - opt_time_start
-            objective_performances, costs = self.run_configs(
-                infos
-            )
+            if not infos:
+                break
+            objective_performances, costs = self.run_configs(infos)
             opt_time_start = time.time()
             for info, performance, cost in zip(infos, objective_performances, costs, strict=True):
                 logged_performance = {}
@@ -591,8 +627,11 @@ class HypersweeperSweeper:
                     for objective, maxizime in zip(self.objectives, self.maximize):
                         logged_performance[objective] = -performance[objective] if maxizime else performance[objective]
 
-                value = Result(performance=logged_performance, cost=cost)
-                self.optimizer.tell(info=info, result=value)
+                if len(self.objectives) == 1:
+                    value = Result(info=info, performance=logged_performance[self.objectives[0]], cost=cost)
+                else:
+                    value = Result(info=info, performance=logged_performance, cost=cost)
+                self.optimizer.tell(info, value)
 
             self.write_history(
                 performances=objective_performances,
@@ -607,11 +646,14 @@ class HypersweeperSweeper:
                 log.info(f"Current incumbent have performances of { {k: np.round(v, decimals=2) for k, v in inc_performance.items() }}.")
 
             self.opt_time += time.time() - opt_time_start
-            done = trial_termination or budget_termination
+            done = trial_termination or budget_termination or optimizer_termination
             self.iteration += 1
 
         total_time = time.time() - self.start
         inc_config, inc_performance = self.get_incumbent()
+
+        self.optimizer.finish_run(Path(self.output_dir))
+
         if verbose:
             log.info(
                 f"Finished Sweep! Total duration was {np.round(total_time, decimals=2)}s," \

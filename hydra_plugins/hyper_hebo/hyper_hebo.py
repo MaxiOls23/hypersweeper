@@ -8,10 +8,14 @@ from collections import abc
 import numpy as np
 import pandas as pd
 from ConfigSpace import Configuration, ConfigurationSpace
-from ConfigSpace.hyperparameters import (CategoricalHyperparameter, Constant,
-                                         FloatHyperparameter, Hyperparameter,
-                                         IntegerHyperparameter,
-                                         OrdinalHyperparameter)
+from ConfigSpace.hyperparameters import (
+    CategoricalHyperparameter,
+    Constant,
+    FloatHyperparameter,
+    Hyperparameter,
+    IntegerHyperparameter,
+    OrdinalHyperparameter,
+)
 
 if (spec := importlib.util.find_spec("hebo")) is not None:
     from hebo.design_space.design_space import DesignSpace
@@ -38,7 +42,7 @@ class HyperHEBOAdapter:
             config_space=self.configspace,
         )
         info = Info(config, None, None, None)
-        return info, False
+        return info, False, False
 
     def tell(self, info, value):
         """Tell the result of the configuration."""
@@ -48,6 +52,9 @@ class HyperHEBOAdapter:
         cost = np.asarray([cost]) if not isinstance(cost, abc.Sequence) else np.asarray(cost)
 
         self.hebo.observe(suggestion, cost)
+
+    def finish_run(self, output_path):
+        """Do nothing for Hebo."""
 
 
 def make_hebo(configspace, hebo_args):

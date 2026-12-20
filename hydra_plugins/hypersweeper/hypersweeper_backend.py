@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 import logging
-import operator
 from collections.abc import Callable
-from functools import reduce
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 from hydra.core.plugins import Plugins
 from hydra.plugins.sweeper import Sweeper
 from hydra.utils import get_class, get_method
+from hydra_plugins.hypersweeper.search_space_encoding import search_space_to_config_space
 from omegaconf import DictConfig, OmegaConf, open_dict
 from rich import print as printr
-
-from hydra_plugins.hypersweeper.search_space_encoding import \
-    search_space_to_config_space
 
 from .hypersweeper_sweeper import HypersweeperSweeper
 
@@ -161,26 +158,21 @@ class HypersweeperBackend(Sweeper):
         )
 
         incumbent = optimizer.run(verbose=True)
-        # final_config = self.config
-        # with open_dict(final_config):
-        #     del final_config["hydra"]
-        # for a in arguments:
-        #     try:
-        #         n, v = a.split("=")
-        #         key_parts = n.split(".")
-        #         reduce(operator.getitem, key_parts[:-1], final_config)[key_parts[-1]] = v
-        #     except:  # noqa: E722
-        #         print(f"Could not parse argument {a}, skipping.")
-        # schedules = {}
-        # for i in range(len(incumbent)):
-        #     for k, v in incumbent[i].items():
-        #         if k not in schedules:
-        #             schedules[k] = []
-        #         schedules[k].append(v)
-        # for k in schedules:
-        #     key_parts = k.split(".")
-        #     reduce(operator.getitem, key_parts[:-1], final_config)[key_parts[-1]] = schedules[k]
-        # with open(Path(optimizer.output_dir) / "final_config.yaml", "w+") as fp:
-        #     OmegaConf.save(config=final_config, f=fp)
+
+        final_config = self.config
+        with open_dict(final_config):
+            del final_config["hydra"]
+
+        # The sweeper returns one incumbent per objective; the first objective is the primary one.
+        primary_incumbent = incumbent[0] if isinstance(incumbent, list) else incumbent
+        for k, v in dict(primary_incumbent).items():
+            if isinstance(v, np.integer | np.floating):
+                v = v.item()  # noqa: PLW2901
+            if isinstance(v, np.str_):
+                v = str(v)  # noqa: PLW2901
+            OmegaConf.update(final_config, k, v, force_add=True)
+
+        with open(Path(optimizer.output_dir) / "final_config.yaml", "w+") as fp:
+            OmegaConf.save(config=final_config, f=fp, resolve=True)
 
         return incumbent

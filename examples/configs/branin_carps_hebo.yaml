@@ -1,20 +1,30 @@
 
 defaults:
   - _self_
-  - target_function: branin
-  - carps_task: branin
+  - task: branin
   - search_space: branin
+  - target_function: branin
   - override hydra/sweeper: HyperCARPS
 
 hydra:
   sweeper:
-    n_trials: ${carps_task.n_trials}
+    n_trials: ${task.resource_kwargs.n_trials}
+    search_space: ${search_space}
     sweeper_kwargs:
       optimizer_kwargs:
-        _target_: carps.optimizers.hebo.HEBOOptimizer
-        _partial_: true
-        task: ${carps_task}
-    search_space: ${search_space}
+        optimizer: 
+          _target_: carps.optimizers.hebo.HEBOOptimizer
+          _partial_: true
+        task: ${task}
+        optimizer_cfg:
+          model_name: gp  # surrogate model to be used
+          rand_sample: null  # iterations to perform random sampling
+          acq_cls:
+            _target_: hebo.acquisitions.acq.MACE
+            _partial_: true
+          es: nsga2
+          model_config: null
+          scramble_seed: 0
   run:
     dir: ./tmp/branin_carps_hebo/
   sweep:

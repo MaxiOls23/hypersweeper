@@ -10,6 +10,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from copy import deepcopy
+from math import sqrt
 from pathlib import Path
 
 import ConfigSpace as CS
@@ -486,8 +487,6 @@ def train_gp(
     noise_variance: if provided, this value will be used as the noise variance for the GP model. Otherwise, the noise
         variance will be inferred from the model.
     """
-    from math import sqrt
-
     if hypers is None:
         hypers = {}
     assert train_x.ndim == 2  # noqa: PLR2004
@@ -706,9 +705,9 @@ class CasmoKernel(gpytorch.kernels.Kernel):
         if x2 is not None:
             assert x2.shape[1] == x1.shape[1]
         if t1 is not None and self.time_kernel is not None:
-            assert (
-                t1.shape[0] == x1.shape[0]
-            ), f"Dimension mismatch between x1 {x1.shape[0]} and its timestep vector t1 {t1.shape[0]}!"
+            assert t1.shape[0] == x1.shape[0], (
+                f"Dimension mismatch between x1 {x1.shape[0]} and its timestep vector t1 {t1.shape[0]}!"
+            )
         if t2 is not None and self.time_kernel is not None:
             assert t2.shape[0] == x2.shape[0], "Dimension mismatch between x2 and its timestep vector t2!"
         if len(self.cat_dims) == 0 and len(self.cont_dims) == 0:
@@ -1135,9 +1134,9 @@ class Casmo4RL(HyperparameterOptimizer):
                         self.res.iloc[j, :] = [j, float(self.y[j]), float(np.min(self.y[: j + 1])), end - start]
                 argmin = np.argmin(self.y[: self.cur_iters + 1])
 
-                logging.info(f"fX={rewards}." f"fX_best={self.y[argmin]}")
+                logging.info(f"fX={rewards}.fX_best={self.y[argmin]}")
                 if self.cur_iters % self.log_interval == 0 and self.log_dir is not None:
-                    logging.info(f'Saving intermediate results to {Path(self.log_dir)/"stats.pkl"}')
+                    logging.info(f"Saving intermediate results to {Path(self.log_dir) / 'stats.pkl'}")
                     self.res.to_csv(Path(self.log_dir) / "stats-pandas.csv")
                     with open(Path(self.log_dir) / "stats.pkl", "wb") as f:
                         pickle.dump([self.X, self.y], f)
@@ -1365,7 +1364,7 @@ class _Casmo:
             This implementation assumes the objective function should be MINIMIZED, and the acquisition function should
                 also be MINIMIZED (hence negative sign on both the GP prediction and the acquisition function value).
             """
-            from torch.distributions import Normal
+            from torch.distributions import Normal  # noqa: PLC0415
 
             if not isinstance(X, torch.Tensor):
                 X = torch.tensor(X, dtype=dtype)

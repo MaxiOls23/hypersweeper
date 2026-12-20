@@ -15,10 +15,13 @@ class HyperRS:
     def ask(self):
         """Randomly sample a configuration."""
         config = self.configspace.sample_configuration()
-        info = Info(config, None, None, None)
-        return info, False
+        info = Info(config=config, budget=None, load_path=None, seed=None)
+        return info, False, False
 
     def tell(self, info, value):
+        """Do nothing for RS."""
+
+    def finish_run(self, output_path):
         """Do nothing for RS."""
 
 

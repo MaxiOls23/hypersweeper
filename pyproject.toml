@@ -1,28 +1,28 @@
 [project]
 name = "HyperSweeper"
-version = "0.2.1"
+version = "0.2.3"
 dependencies = [
   "typing_extensions", # Better typing
   "tomli", 
   "pre-commit", 
-  "pytest>=7.0",
+  "pytest",
   "coverage",
-  "ruff",
+  "ruff~=0.12.0",
   "hydra-core~=1.3.2",
   "hydra-submitit-launcher",
   "hydra_colorlog",
   "mypy",
-  "tox==3.14.0",
   "twine~=5.1.1",
   "bump-my-version",
   "configspace~=1.2.0",
   "numpy~=1.24.4",
   "wandb>=0.25.1",
   "smac~=2.1",
-  "pandas~=2.1.0"
+  "pandas~=2.1.0",
+  "matplotlib"
 ]
 
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.12"
 authors = [{ name = "AutoML Hannover", email =  "automl@ai.uni-hannover.de" }]
 readme = "README.md"
 description = "Hydra sweeper integration of our favorite optimization packages, utilizing ask-and-tell interfaces."
@@ -43,7 +43,7 @@ license = { file = "LICENSE" }
 dev = ["HyperSweeper[doc, tooling, test]"]
 tooling = ["commitizen", "pre-commit", "ruff"]
 
-test = ["pytest", "pytest-coverage", "pytest-cases"]
+test = ["pytest", "pytest-coverage", "pytest-cases", "pluggy>=1.2.0"]
 examples = ["scikit-learn", "stable-baselines3", "deepcave"]
 doc = [
   "automl_sphinx_theme",
@@ -52,8 +52,8 @@ doc = [
 hebo = ["hebo==0.3.5"]
 nevergrad = ["nevergrad==1.0.2"]
 dehb = ["dehb==0.1.1"]
-pbt = ["GPy"]
-carps = ["carps[dehb,hebo,nevergrad,optuna,skopt,smac,synetune]"]
+pbt = ["GPy~=1.13.2"]
+carps = ["carps~=1.0.2"]
 all = ["HyperSweeper[hebo,nevergrad,dehb,pbt,carps]"]
 
 [build-system]
@@ -70,7 +70,6 @@ log_level = "DEBUG"
 xfail_strict = true
 addopts = "--durations=10 -vv"
 markers = ["example: An example"]
-
 
 [tool.coverage.run]
 branch = true
@@ -99,6 +98,7 @@ target-version = "py310"
 line-length = 120
 src = ["src", "tests", "examples"]
 lint.extend-safe-fixes = ["ALL"]
+lint.extend-select = ["I"]
 
 # Allow unused variables when underscore-prefixed.
 lint.dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
@@ -164,7 +164,7 @@ lint.ignore = [
   "S101",    # Use of assert detected.
   "W292",    # No newline at end of file
   "PLC1901", # "" can be simplified to be falsey
-  "TCH003",  # Move stdlib import into TYPE_CHECKING
+  "TC003",  # Move stdlib import into TYPE_CHECKING
   "B010",    # Do not use `setattr`
   "COM812",
   # These tend to be lighweight and confuse pyright
@@ -186,7 +186,12 @@ lint.ignore = [
   "N817",
   "S307",
   "S603",
-  "S607"
+  "S607",
+  "PLC0206",
+  "B023",
+  "B904",
+  "PLC1802",
+  "PD901"
 ]
 
 exclude = [
