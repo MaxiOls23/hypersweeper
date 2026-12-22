@@ -95,9 +95,13 @@ def make_smac(configspace, smac_args):
     def dummy_func(arg, seed, budget):  # noqa:ARG001
         return 0.0
 
-    if "output_directory" in smac_args["scenario"]:
-        smac_args["scenario"]["output_directory"] = Path(smac_args["scenario"]["output_directory"])
-    scenario = Scenario(configspace, **smac_args.pop("scenario"))
+    scenario_args = smac_args.pop("scenario")
+    if OmegaConf.is_config(scenario_args):
+        # SMAC checks `isinstance(objectives, list)`, a ListConfig would count as a single objective
+        scenario_args = OmegaConf.to_container(scenario_args, resolve=True)
+    if "output_directory" in scenario_args:
+        scenario_args["output_directory"] = Path(scenario_args["output_directory"])
+    scenario = Scenario(configspace, **scenario_args)
     smac_kwargs = {}
 
     if "callbacks" not in smac_args:
