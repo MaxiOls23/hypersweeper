@@ -46,9 +46,15 @@ class HyperNEPS(HyperAdapter):
         self.previous_results = {}
         self.pending_evaluations = {}
         self.fidelity_variable = fidelity_variable
+        self.rng_state = (random.getstate(), np.random.get_state())  # noqa: NPY002
 
     def ask(self) -> tuple[Info, bool, bool]:
         """Sample a new configuration."""
+
+        # Local jobs run in this process and reset the global seed; continue our own random sequence
+        random.setstate(self.rng_state[0])
+        np.random.set_state(self.rng_state[1])  # noqa: NPY002
+
         self.optimizer.load_results(
             previous_results={
                 config_id: report.to_config_result(self.optimizer.load_config)
@@ -61,6 +67,8 @@ class HyperNEPS(HyperAdapter):
         )
 
         config, config_id, prev_config_id = self.optimizer.get_config_and_ids()
+        self.rng_state = (random.getstate(), np.random.get_state())  # noqa: NPY002
+        
         previous = None
         if prev_config_id is not None:
             previous = self.previous_results[prev_config_id]
@@ -81,10 +89,10 @@ class HyperNEPS(HyperAdapter):
 
         config_dict = dict(config)
         budget = config_dict.pop(self.fidelity_variable)
-        
+
         # For the CFGArchitecture we need to ensure that it is pure string
         if "architecture" in config:
-            config_dict["architecture"] = f'"{config["architecture"]}"' 
+            config_dict["architecture"] = f'"{config["architecture"]}"'
 
         info = Info(
             config=config_dict,
